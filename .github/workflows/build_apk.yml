@@ -8,8 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -31,13 +29,8 @@ jobs:
       - name: Build APK
         run: flutter build apk --debug
 
-      - name: Upload APK to release
-        uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/heads/')
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
         with:
-          tag_name: v${{ github.run_number }}
-          name: Build ${{ github.run_number }}
-          body: |
-            APK built from commit ${{ github.sha }}
-            Install on Android: download app-debug.apk and open it.
-          files: build/app/outputs/flutter-apk/app-debug.apk
+          name: app-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
