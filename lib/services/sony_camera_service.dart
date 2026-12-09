@@ -4,28 +4,38 @@ import 'package:dio/dio.dart';
 import '../models/photo.dart';
 
 class SonyCameraService {
-  static const String _defaultBaseUrl = 'http://192.168.122.1:10000';
+  static final List<String> _commonIps = [
+    '192.168.122.1',
+    '10.0.0.1',
+    '192.168.1.1',
+    '192.168.43.1',
+    '172.20.10.1',
+  ];
+  static const int _port = 10000;
 
   final Dio _dio = Dio();
-  String _baseUrl;
+  String? _baseUrl;
+  String? _workingIp;
 
-  SonyCameraService({
-    String baseUrl = _defaultBaseUrl,
-  }) : _baseUrl = baseUrl {
+  SonyCameraService() {
     _dio.options
-      ..connectTimeout = const Duration(seconds: 10)
-      ..receiveTimeout = const Duration(seconds: 30)
+      ..connectTimeout = const Duration(seconds: 5)
+      ..receiveTimeout = const Duration(seconds: 15)
       ..headers = {
         'Content-Type': 'application/json; charset=UTF-8',
         'Accept': 'application/json',
       };
   }
 
-  void setBaseUrl(String url) => _baseUrl = url;
+  String? get baseUrl => _baseUrl;
+  String? get workingIp => _workingIp;
 
-  /// Generic JSON-RPC POST to a Sony service.
+  /// Generic JSON-RPC POST to a Sony service on the current base URL.
   Future<Map<String, dynamic>> _rpc(String service, String method,
       [List<dynamic> params = const []]) async {
+    if (_baseUrl == null) {
+      throw Exception('Camera not connected. Call connectToCamera() first.');
+    }
     final response = await _dio.post(
       '$_baseUrl/sony/$service',
       data: {
@@ -36,6 +46,32 @@ class SonyCameraService {
       },
     );
     return response.data as Map<String, dynamic>;
+  }
+
+  /// Try each common Sony camera IP until one responds.
+  Future<bool> connectToCamera() async {
+    for (final ip in _commonIps) {
+      final url = 'http://$ip:$_port';
+      try {
+        final test = await _dio.post(
+          '$url/sony/camera',
+          data: {
+            'version': '1.0',
+            'method': 'getAvailableApiList',
+            'params': [],
+            'id': 1,
+          },
+        );
+        if (test.statusCode == 200) {
+          _baseUrl = url;
+          _workingIp = ip;
+          return true;
+        }
+      } catch (_) {
+        // Try next IP
+      }
+    }
+    return false;
   }
 
   /// Try to authenticate with the camera. Some firmware versions accept
@@ -100,7 +136,9 @@ class SonyCameraService {
         downloadUrl: map['url']?.toString() ?? '',
         thumbnailUrl: map['thumbnailUrl']?.toString(),
         dateTime: map['dateTime']?.toString(),
-        size: map['size'] is int ? map['size'] : int.tryParse(map['size']?.toString() ?? ''),
+        size: map['size'] is int
+            ? map['size']
+            : int.tryParse(map['size']?.toString() ?? ''),
       );
     }).toList();
   }
@@ -159,6 +197,9 @@ class SonyCameraService {
 
   /// Quick probe to see if camera is reachable.
   Future<bool> isReachable() async {
+    if (_baseUrl == null) {
+      return await connectToCamera();
+    }
     try {
       await _rpc('camera', 'getAvailableApiList', []);
       return true;
