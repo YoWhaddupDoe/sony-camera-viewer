@@ -20,6 +20,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
   String? _status;
   String? _error;
   String? _connectedIp;
+  final TextEditingController _ipController = TextEditingController();
 
   Future<void> _checkCamera() async {
     setState(() {
@@ -35,10 +36,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
       if (!found) {
         setState(() {
           _error = 'Camera not found on any common IP.\n'
-              'Make sure:\n'
+              'Try entering the IP manually below, or check:\n'
               '1. Phone is on the camera Wi-Fi network\n'
-              '2. Camera is in "Send to Smartphone" mode\n'
-              '3. Try again';
+              '2. Camera Wi-Fi is on (Menu → Wi-Fi → Send to Smartphone)\n'
+              '3. Camera IP may differ from common list';
         });
         return;
       }
@@ -46,29 +47,71 @@ class _ConnectScreenState extends State<ConnectScreen> {
       _connectedIp = widget.camera.workingIp;
       setState(() => _status = 'Camera found at $_connectedIp! Connecting...');
 
-      final authed = await widget.camera.authenticate();
-      if (!authed) {
-        setState(() {
-          _error = 'Connected to camera at $_connectedIp but authentication failed.';
-        });
-        return;
-      }
-
-      setState(() => _status = 'Authenticated. Switching to transfer mode...');
-      final modeSet = await widget.camera.setContentsTransferMode();
-      if (!modeSet) {
-        setState(() {
-          _error = 'Connected but could not set Contents Transfer mode.';
-        });
-        return;
-      }
-
-      widget.onConnected();
+      await _proceedWithConnection();
     } catch (e) {
       setState(() => _error = 'Error: $e');
     } finally {
       setState(() => _checking = false);
     }
+  }
+
+  Future<void> _testManualIp() async {
+    final ip = _ipController.text.trim();
+    if (ip.isEmpty) {
+      setState(() => _error = 'Please enter an IP address');
+      return;
+    }
+    setState(() {
+      _checking = true;
+      _error = null;
+      _status = null;
+      _connectedIp = null;
+    });
+    try {
+      setState(() => _status = 'Testing camera at $ip...');
+      widget.camera.setBaseUrl('http://$ip:10000');
+      final reachable = await widget.camera.isReachable();
+      if (!reachable) {
+        setState(() => _error = 'Camera not reachable at $ip\n'
+            'Check that the camera Wi-Fi is on and your phone is on the camera network.');
+        return;
+      }
+      _connectedIp = ip;
+      setState(() => _status = 'Camera found at $ip! Connecting...');
+      await _proceedWithConnection();
+    } catch (e) {
+      setState(() => _error = 'Error at $ip: $e');
+    } finally {
+      setState(() => _checking = false);
+    }
+  }
+
+  Future<void> _proceedWithConnection() async {
+    final authed = await widget.camera.authenticate();
+    if (!authed) {
+      setState(() {
+        _error = 'Connected to camera at $_connectedIp but authentication failed.';
+      });
+      return;
+    }
+
+    setState(() => _status = 'Authenticated. Switching to transfer mode...');
+    final modeSet = await widget.camera.setContentsTransferMode();
+    if (!modeSet) {
+      setState(() {
+        _error = 'Connected but could not set Contents Transfer mode.\n'
+            'Try camera Menu → Wi-Fi → "Smart Remote Control" instead of "Send to Smartphone".';
+      });
+      return;
+    }
+
+    widget.onConnected();
+  }
+
+  @override
+  void dispose() {
+    _ipController.dispose();
+    super.dispose();
   }
 
   @override
@@ -91,15 +134,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
               const SizedBox(height: 16),
               const Text(
                 'Before connecting:\n'
-                '1. Turn on camera Wi‑Fi (Menu → Wi‑Fi → Send to Smartphone).\n'
-                '2. On your phone, join the camera Wi‑Fi network (e.g. "DIRECT-XXXX:ILCE-6000").\n'
-                '3. Return here and tap "Check Camera".\n'
+                '1. Turn on camera Wi‑Fi.\n'
+                '2. On your phone, join the camera Wi‑Fi network.\n'
+                '3. Tap "Check Camera" to scan, or enter IP manually.\n'
                 '\n'
-                'Note: Your phone may say "No internet" — that is normal.',
+                'Note: Phone saying "No internet" is normal.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 15, color: Colors.grey),
               ),
-              const SizedBox(height: 32),
+              const SizedBox(height: 24),
               if (_status != null) ...[
                 Text(
                   _status!,
@@ -122,6 +165,28 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     textAlign: TextAlign.center,
                   ),
                 ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ipController,
+                      decoration: const InputDecoration(
+                        labelText: 'Camera IP (optional)',
+                        hintText: 'e.g. 10.0.0.1',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.numberWithOptions(decimal: true),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  ElevatedButton.icon(
+                    onPressed: _checking ? null : _testManualIp,
+                    icon: const Icon(Icons.search),
+                    label: const Text('Test IP'),
+                  ),
+                ],
+              ),
               const SizedBox(height: 16),
               if (_error != null) ...[
                 Container(
